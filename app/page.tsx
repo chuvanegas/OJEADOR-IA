@@ -57,6 +57,14 @@ const capital = (s: string) => (s ? s.charAt(0) + s.slice(1).toLowerCase() : "")
 const esNueva = (p: Providencia) =>
   !!p.agregado && Date.now() - new Date(`${p.agregado}T12:00:00`).getTime() < DIAS_NUEVA * 864e5;
 
+// Sección de la providencia de donde viene el fragmento que entrega OJEADOR.
+const ORIGEN: Record<string, string> = {
+  antecedentes: "Antecedentes (hechos del caso)",
+  consideraciones: "Consideraciones de la Corte",
+  resolutivo: "Parte resolutiva",
+  texto_providencia: "Fragmento de la providencia",
+};
+
 const nombreCorto = (c: string) => {
   const s = c.replace(/ \(.*\)$/, "").replace(/^Relacionadas: /, "");
   return s.charAt(0).toUpperCase() + s.slice(1);
@@ -97,12 +105,67 @@ function Tarjeta({ p }: { p: Providencia }) {
         <span>{clase || capital(p.tipo)}</span>
         {p.ponente && <span className="prov-ponente">{p.ponente.replace(/^DRA? /, "")}</span>}
       </p>
-      {p.fragmento && (
-        <blockquote className={`prov-cita${abierta ? " abierta" : ""}`} onClick={() => setAbierta(!abierta)}>
+      {p.fragmento && !abierta && (
+        <blockquote className="prov-cita" onClick={() => setAbierta(true)}>
           {p.fragmento}
         </blockquote>
       )}
+      {abierta && (
+        <dl className="ficha" id={`ficha-${p.id ?? p.numerador}`}>
+          {p.decision && (
+            <div>
+              <dt>Decisión</dt>
+              <dd>{capital(p.decision)}</dd>
+            </div>
+          )}
+          {p.tema && (
+            <div>
+              <dt>Tema</dt>
+              <dd>{p.tema.split(">>").map((t) => capital(t.trim())).join(" › ")}</dd>
+            </div>
+          )}
+          {p.fragmento && (
+            <div>
+              <dt>{ORIGEN[p.origen ?? ""] ?? "Fragmento"}</dt>
+              <dd className="serif">{p.fragmento}</dd>
+            </div>
+          )}
+          {(p.resuelve ?? "").replace(/[.…\s]+$/, "").length > 40 && p.origen !== "resolutivo" && (
+            <div>
+              <dt>Lo que resolvió la Corte</dt>
+              <dd className="serif">{p.resuelve}</dd>
+            </div>
+          )}
+          {!!p.normas?.length && (
+            <div>
+              <dt>Normas citadas</dt>
+              <dd>
+                <ul>
+                  {p.normas.map((n) => (
+                    <li key={n}>{n}</li>
+                  ))}
+                </ul>
+              </dd>
+            </div>
+          )}
+          {(p.cui || p.radicado_cui) && (
+            <div>
+              <dt>Radicado</dt>
+              <dd>{p.cui || p.radicado_cui}</dd>
+            </div>
+          )}
+        </dl>
+      )}
       <div className="prov-pie">
+        <button
+          type="button"
+          className="prov-ver"
+          aria-expanded={abierta}
+          aria-controls={`ficha-${p.id ?? p.numerador}`}
+          onClick={() => setAbierta(!abierta)}
+        >
+          {abierta ? "Ocultar resumen" : "Ver resumen"}
+        </button>
         {(p.categorias ?? []).map((c) => (
           <span key={c} className="etiqueta">
             {nombreCorto(c)}

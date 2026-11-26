@@ -18,6 +18,10 @@ export interface Providencia {
   categorias?: string[];
   terminos?: string[];
   agregado?: string | null;
+  decision?: string; // p. ej. "CONFIRMA NIEGA TUTELA"
+  resuelve?: string; // inicio de la parte resolutiva
+  normas?: string[]; // leyes y normas citadas
+  origen?: string; // sección de donde sale el fragmento (antecedentes, consideraciones, resolutivo)
 }
 
 export interface Interpretacion {

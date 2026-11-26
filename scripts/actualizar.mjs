@@ -68,9 +68,20 @@ async function buscarExacto(termino) {
   return docs;
 }
 
+// Parte resolutiva sin el preámbulo ("En mérito de lo expuesto… RESUELVE:").
+function resolutivo(v) {
+  const s = str(v).replace(/\s+/g, " ").trim();
+  const m = s.match(/RESUELVE\s*:?\s*(.*)$/i);
+  return (m && m[1].replace(/^[.…]+$/, "").trim()) || "";
+}
+
+function normas(v) {
+  return [...new Set(str(v).split(";").map((x) => x.trim()).filter(Boolean))].slice(0, 12);
+}
+
 function resumir(d) {
   const ubicacion = str(d.Ubicacion);
-  const frag = (str(d.semantic_snippet) || str(d.texto_preview)).replace(/\s+/g, " ").trim().slice(0, 600);
+  const frag = (str(d.semantic_snippet) || str(d.texto_preview)).replace(/\s+/g, " ").trim().slice(0, 1400);
   return {
     id: str(d.id) || str(d.Hash),
     numerador: str(d.Numerador) || str(d.Nombre),
@@ -83,6 +94,10 @@ function resumir(d) {
     cui: str(d.CUI),
     ubicacion,
     fragmento: frag,
+    decision: str(d.Decisiones).trim(),
+    resuelve: resolutivo(d.resolutivo_preview),
+    normas: normas(d.Leyesynormas),
+    origen: str(d.semantic_snippet_source),
     categorias: [],
     terminos: [],
   };

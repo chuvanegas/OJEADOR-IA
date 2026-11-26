@@ -33,6 +33,10 @@ export interface ProvidenciaResumen {
   ubicacion: string;
   url_pdf: string;
   fragmento: string;
+  decision: string;
+  resuelve: string;
+  normas: string[];
+  origen: string;
 }
 
 export interface ResultadoBusqueda {
@@ -69,7 +73,17 @@ async function fetchConTimeout(url: string): Promise<Response> {
 
 function fragmento(d: DocCrudo): string {
   const s = str(d.semantic_snippet) || str(d.texto_preview);
-  return s.replace(/\s+/g, " ").trim().slice(0, 700);
+  return s.replace(/\s+/g, " ").trim().slice(0, 1400);
+}
+
+function resolutivo(v: unknown): string {
+  const s = str(v).replace(/\s+/g, " ").trim();
+  const m = s.match(/RESUELVE\s*:?\s*(.*)$/i);
+  return (m && m[1].replace(/^[.…]+$/, "").trim()) || "";
+}
+
+function normas(v: unknown): string[] {
+  return [...new Set(str(v).split(";").map((x) => x.trim()).filter(Boolean))].slice(0, 12);
 }
 
 export async function buscar(f: FiltrosBusqueda): Promise<ResultadoBusqueda> {
@@ -115,6 +129,10 @@ export async function buscar(f: FiltrosBusqueda): Promise<ResultadoBusqueda> {
         ubicacion,
         url_pdf: ubicacion ? urlPdf(ubicacion) : "",
         fragmento: fragmento(d),
+        decision: str(d.Decisiones).trim(),
+        resuelve: resolutivo(d.resolutivo_preview),
+        normas: normas(d.Leyesynormas),
+        origen: str(d.semantic_snippet_source),
       };
     }),
   };

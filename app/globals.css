@@ -1,11 +1,11 @@
 :root {
-  --fondo: #f2f5f3;
+  --fondo: #f4f4f5;
   --papel: #ffffff;
-  --tinta: #15211d;
-  --tenue: #5b6a64;
-  --linea: #d3ddd8;
-  --selva: #0e5a4c;
-  --selva-suave: #e0ece8;
+  --tinta: #1f2124;
+  --tenue: #63676e;
+  --linea: #dcdee2;
+  --selva: #55595f;
+  --selva-suave: #ebecee;
   --ocre: #b9801a;
   --ocre-suave: #f6ecd6;
   --sobre-selva: #ffffff;
@@ -14,7 +14,7 @@
   --penal: #8c3b47;
   --plena: #4f4a8a;
   --error: #a3262a;
-  --sombra: 0 1px 2px rgb(21 33 29 / 0.06), 0 4px 14px rgb(21 33 29 / 0.05);
+  --sombra: 0 1px 2px rgb(20 22 25 / 0.06), 0 4px 14px rgb(20 22 25 / 0.05);
   --sans: "Bricolage Grotesque Variable", system-ui, sans-serif;
   --serif: "Source Serif 4 Variable", Georgia, serif;
   color-scheme: light;
@@ -22,16 +22,16 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --fondo: #0f1714;
-    --papel: #16211d;
-    --tinta: #e3ebe7;
-    --tenue: #93a39c;
-    --linea: #2a3833;
-    --selva: #5cc2a8;
-    --selva-suave: #183229;
+    --fondo: #161719;
+    --papel: #1e2023;
+    --tinta: #e7e8ea;
+    --tenue: #a0a4aa;
+    --linea: #34373b;
+    --selva: #b9bdc3;
+    --selva-suave: #2a2d31;
     --ocre: #e2b24a;
     --ocre-suave: #3a2f17;
-    --sobre-selva: #0b1c17;
+    --sobre-selva: #161719;
     --civil: #8fb6df;
     --laboral: #dcae6e;
     --penal: #e3949f;
@@ -204,3 +204,12 @@ h2 { font-size: 15px; font-weight: 650; margin: 0; letter-spacing: -0.005em; }
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto !important; }
 }
+
+/* Ficha-resumen desplegable (sin abrir el PDF) */
+.prov-ver { background: none; border: 0; padding: 4px 0; color: var(--selva); font-weight: 600; font-size: 14px; }
+.prov-ver:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ficha { margin: 10px 0 0; padding: 12px 14px; border-radius: 8px; background: var(--fondo); border: 1px solid var(--linea); display: grid; gap: 10px; }
+.ficha dt { font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; color: var(--tenue); }
+.ficha dd { margin: 2px 0 0; font-size: 15px; line-height: 1.55; }
+.ficha dd.serif { font-family: var(--serif); }
+.ficha ul { margin: 2px 0 0; padding-left: 18px; font-size: 14px; }
