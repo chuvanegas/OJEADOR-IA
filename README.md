@@ -15,12 +15,14 @@ La tarea `.github/workflows/actualizar-epsi.yml` corre **cada lunes** en GitHub 
 
 Para actualizar a mano: en GitHub ve a **Actions → Actualizar catálogo EPSI → Run workflow**.
 
+El chat entiende preguntas como "tutelas contra Mallamas en 2024": detecta entidad, sala, tipo y año (`lib/consulta.ts`), sin IA ni API keys.
+
 Los términos que se buscan están en `scripts/actualizar.mjs` (`TERMINOS`). Para agregar una entidad o un término nuevo, añádelo allí.
 
 ## Publicar en Vercel (una sola vez)
 
 1. Entra a <https://vercel.com/new> e inicia sesión con tu cuenta de GitHub.
-2. Importa el repositorio **chuvanegas/OJEADOR-IA**.
+2. Importa el repositorio **OJEADOR-IA** desde tu cuenta de GitHub.
 3. Pulsa **Deploy**. No hay que configurar variables.
 
 Desde entonces, cada cambio en el repositorio (incluidas las actualizaciones semanales) se publica solo.

@@ -118,8 +118,20 @@ async function main() {
     throw new Error(`Solo se obtuvieron ${providencias.length} providencias (antes ${previo.providencias.length}); no se actualiza.`);
   }
 
-  const idsPrevios = new Set(previo.providencias.map((p) => p.id));
-  const nuevas = providencias.filter((p) => !idsPrevios.has(p.id)).length;
+  // "agregado": fecha en que la providencia entró al catálogo. Las de la carga
+  // inicial quedan en null; las que llegan en actualizaciones posteriores se
+  // marcan con la fecha de hoy (la página las muestra como "Nueva").
+  const previas = new Map(previo.providencias.map((p) => [p.id, p]));
+  const hoy = new Date().toISOString().slice(0, 10);
+  let nuevas = 0;
+  for (const p of providencias) {
+    const ant = previas.get(p.id);
+    if (ant) p.agregado = ant.agregado ?? null;
+    else {
+      p.agregado = previo.providencias.length ? hoy : null;
+      nuevas++;
+    }
+  }
   const salida = {
     actualizado: new Date().toISOString(),
     fuente: "https://ojeador.cortesuprema.gov.co/",

@@ -1,27 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  buscarEnCatalogo,
+  consultaEnVivo,
+  describir,
+  interpretar,
+  type Interpretacion,
+  type Providencia,
+} from "@/lib/consulta";
 
 const BACKEND = "https://buscadorjurisprudenciabackend.cortesuprema.gov.co";
-const POR_VISTA = 30;
-
-interface Providencia {
-  id?: string;
-  numerador: string;
-  fecha: string;
-  sala: string;
-  tipo: string;
-  clase?: string;
-  clase_actuacion?: string;
-  ponente: string;
-  tema: string;
-  cui?: string;
-  radicado_cui?: string;
-  ubicacion: string;
-  fragmento: string;
-  categorias?: string[];
-  terminos?: string[];
-}
+const DIAS_NUEVA = 30;
 
 interface Catalogo {
   actualizado: string;
@@ -29,307 +19,410 @@ interface Catalogo {
   providencias: Providencia[];
 }
 
-const PRESETS_EPS = [
-  "tutela contra EPS negación de medicamentos",
-  "EPS negación de tratamiento o cirugía",
-  "EPS liquidación o intervención continuidad del servicio",
-  "traslado de EPS libre elección",
-  "incapacidades pagadas por EPS",
-  "desacato EPS orden de tutela",
-  "EPS transporte y viáticos paciente",
-  "Nueva EPS",
+interface BloqueVivo {
+  estado: "cargando" | "ok" | "error";
+  total?: number;
+  estimado?: boolean;
+  resultados?: Providencia[];
+  error?: string;
+  pagina?: number;
+}
+
+interface Mensaje {
+  id: number;
+  de: "yo" | "bot";
+  texto: string;
+  interp?: Interpretacion;
+  catalogo?: Providencia[];
+  vivo?: BloqueVivo;
+  consultaVivo?: string;
+}
+
+const SUGERENCIAS = [
+  "Tutelas contra Mallamas en 2024",
+  "Novedades de Dusakawi",
+  "Traslado de afiliados indígenas",
+  "Anas Wayuu en la Sala Laboral",
+  "EPSI desde 2022",
+  "Nueva EPS negación de medicamentos",
 ];
 
 const pdf = (ubicacion: string) => `${BACKEND}/document/descargar?path=${encodeURIComponent(ubicacion)}`;
-const norm = (s: string) =>
-  s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
-function Tarjeta({ p }: { p: Providencia }) {
-  const clase = p.clase ?? p.clase_actuacion ?? "";
-  return (
-    <article className="tarjeta">
-      <div className="tarjeta-cab">
-        <a className="numerador" href={pdf(p.ubicacion)} target="_blank" rel="noopener noreferrer">
-          {p.numerador} ↗
-        </a>
-        <span className="fecha">{p.fecha}</span>
-      </div>
-      <div className="meta">
-        {[p.sala, p.tipo, clase].filter(Boolean).join(" · ")}
-        {p.ponente && <> · Ponente: {p.ponente.replace(/^DRA? /, "")}</>}
-      </div>
-      {p.tema && <div className="tema">{p.tema.split(">>").join(" › ")}</div>}
-      {p.fragmento && <p className="fragmento">{p.fragmento}</p>}
-      {!!p.categorias?.length && (
-        <div className="chips">
-          {p.categorias.map((c) => (
-            <span key={c} className="chip">
-              {c}
-            </span>
-          ))}
-        </div>
-      )}
-    </article>
-  );
-}
+const fechaCorta = (f: string) =>
+  f ? new Date(`${f}T12:00:00`).toLocaleDateString("es-CO", { day: "numeric", month: "short", year: "numeric" }) : "";
 
-function descargarCsv(filas: Providencia[]) {
-  const cols = ["numerador", "fecha", "sala", "tipo", "clase", "ponente", "tema", "categorias", "pdf"];
-  const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
+const capital = (s: string) => (s ? s.charAt(0) + s.slice(1).toLowerCase() : "");
+
+const esNueva = (p: Providencia) =>
+  !!p.agregado && Date.now() - new Date(`${p.agregado}T12:00:00`).getTime() < DIAS_NUEVA * 864e5;
+
+const nombreCorto = (c: string) => {
+  const s = c.replace(/ \(.*\)$/, "").replace(/^Relacionadas: /, "");
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
+
+function descargarCsv(filas: Providencia[], nombre: string) {
+  const esc = (v: string) => `"${(v ?? "").replace(/"/g, '""')}"`;
+  const cab = ["numerador", "fecha", "sala", "tipo", "clase", "ponente", "tema", "categorias", "pdf"];
   const lineas = filas.map((p) =>
-    [p.numerador, p.fecha, p.sala, p.tipo, p.clase ?? "", p.ponente, p.tema, (p.categorias ?? []).join("; "), pdf(p.ubicacion)]
+    [p.numerador, p.fecha, p.sala, p.tipo, p.clase ?? p.clase_actuacion ?? "", p.ponente, p.tema, (p.categorias ?? []).join("; "), pdf(p.ubicacion)]
       .map(esc)
       .join(","),
   );
-  const blob = new Blob(["﻿" + [cols.join(","), ...lineas].join("\n")], { type: "text/csv;charset=utf-8" });
+  const blob = new Blob(["﻿" + [cab.join(","), ...lineas].join("\n")], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "providencias-epsi.csv";
+  a.download = nombre;
   a.click();
   URL.revokeObjectURL(a.href);
 }
 
-function CatalogoEpsi() {
+function Tarjeta({ p }: { p: Providencia }) {
+  const [abierta, setAbierta] = useState(false);
+  const clase = capital(p.clase ?? p.clase_actuacion ?? "");
+  return (
+    <article className="prov">
+      <div className="prov-cab">
+        <a className="prov-num" href={pdf(p.ubicacion)} target="_blank" rel="noopener noreferrer" title="Abrir el PDF oficial">
+          {p.numerador}
+        </a>
+        {esNueva(p) && <span className="sello-nueva">Nueva</span>}
+        <time className="prov-fecha" dateTime={p.fecha}>
+          {fechaCorta(p.fecha)}
+        </time>
+      </div>
+      <p className="prov-meta">
+        <span className={`sala sala-${p.sala.toLowerCase()}`}>{capital(p.sala)}</span>
+        <span>{clase || capital(p.tipo)}</span>
+        {p.ponente && <span className="prov-ponente">{p.ponente.replace(/^DRA? /, "")}</span>}
+      </p>
+      {p.fragmento && (
+        <blockquote className={`prov-cita${abierta ? " abierta" : ""}`} onClick={() => setAbierta(!abierta)}>
+          {p.fragmento}
+        </blockquote>
+      )}
+      <div className="prov-pie">
+        {(p.categorias ?? []).map((c) => (
+          <span key={c} className="etiqueta">
+            {nombreCorto(c)}
+          </span>
+        ))}
+        <a className="prov-pdf" href={pdf(p.ubicacion)} target="_blank" rel="noopener noreferrer">
+          Abrir PDF
+        </a>
+      </div>
+    </article>
+  );
+}
+
+function Lista({ items, paso = 6 }: { items: Providencia[]; paso?: number }) {
+  const [n, setN] = useState(paso);
+  return (
+    <>
+      <div className="lista">
+        {items.slice(0, n).map((p, i) => (
+          <Tarjeta key={`${p.id ?? p.numerador}-${i}`} p={p} />
+        ))}
+      </div>
+      {n < items.length && (
+        <button className="btn-texto" onClick={() => setN(n + 12)}>
+          Mostrar {Math.min(12, items.length - n)} más de {items.length}
+        </button>
+      )}
+    </>
+  );
+}
+
+function RespuestaBot({ m, onVivo, onMasVivo }: { m: Mensaje; onVivo: () => void; onMasVivo: () => void }) {
+  const cat = m.catalogo ?? [];
+  const v = m.vivo;
+  return (
+    <div className="bot">
+      <p className="bot-texto">{m.texto}</p>
+      {m.interp && describir(m.interp) && <p className="bot-filtros">Entendí: {describir(m.interp)}</p>}
+
+      {cat.length > 0 && (
+        <section className="bloque">
+          <div className="bloque-cab">
+            <h3>
+              Catálogo EPSI <span className="cuenta">{cat.length}</span>
+            </h3>
+            <button className="btn-texto" onClick={() => descargarCsv(cat, "providencias-epsi.csv")}>
+              Descargar CSV
+            </button>
+          </div>
+          <Lista items={cat} />
+        </section>
+      )}
+
+      {!v && m.consultaVivo && (
+        <button className="btn-borde" onClick={onVivo}>
+          Buscar también en toda la Corte
+        </button>
+      )}
+
+      {v && (
+        <section className="bloque">
+          <div className="bloque-cab">
+            <h3>
+              Toda la Corte, en vivo{" "}
+              {v.estado === "ok" && (
+                <span className="cuenta">
+                  {v.estimado ? "+" : ""}
+                  {(v.total ?? 0).toLocaleString("es-CO")}
+                </span>
+              )}
+            </h3>
+          </div>
+          {v.estado === "cargando" && !v.resultados?.length && <p className="cargando">Consultando OJEADOR…</p>}
+          {v.estado === "error" && (
+            <p className="error">
+              {v.error} <button className="btn-texto" onClick={onVivo}>Reintentar</button>
+            </p>
+          )}
+          {!!v.resultados?.length && <Lista items={v.resultados} paso={8} />}
+          {v.estado !== "error" && !!v.resultados?.length && v.resultados.length < (v.total ?? 0) && (
+            <button className="btn-texto" disabled={v.estado === "cargando"} onClick={onMasVivo}>
+              {v.estado === "cargando" ? "Cargando…" : "Traer 20 más de la Corte"}
+            </button>
+          )}
+          {v.estado === "ok" && !v.resultados?.length && <p className="cargando">La Corte no devolvió resultados para esta consulta.</p>}
+        </section>
+      )}
+    </div>
+  );
+}
+
+export default function Pagina() {
   const [cat, setCat] = useState<Catalogo | null>(null);
-  const [error, setError] = useState("");
-  const [texto, setTexto] = useState("");
-  const [categoria, setCategoria] = useState("");
-  const [sala, setSala] = useState("");
-  const [tipo, setTipo] = useState("");
-  const [anio, setAnio] = useState("");
-  const [orden, setOrden] = useState<"recientes" | "antiguas">("recientes");
-  const [visibles, setVisibles] = useState(POR_VISTA);
+  const [errorCat, setErrorCat] = useState("");
+  const [mensajes, setMensajes] = useState<Mensaje[]>([]);
+  const [entrada, setEntrada] = useState("");
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const finRef = useRef<HTMLDivElement>(null);
+  const idRef = useRef(1);
 
   useEffect(() => {
     fetch("/epsi.json")
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then(setCat)
-      .catch((e) => setError(String(e)));
+      .catch((e) => setErrorCat(String(e)));
   }, []);
 
-  const opciones = useMemo(() => {
-    const P = cat?.providencias ?? [];
-    const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))].sort();
-    return {
-      categorias: uniq(P.flatMap((p) => p.categorias ?? [])),
-      salas: uniq(P.map((p) => p.sala)),
-      tipos: uniq(P.map((p) => p.tipo)),
-      anios: uniq(P.map((p) => p.fecha.slice(0, 4))).reverse(),
+  useEffect(() => {
+    const atajo = (e: KeyboardEvent) => {
+      const enCampo = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+      if ((e.key === "/" && !enCampo) || (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey))) {
+        e.preventDefault();
+        inputRef.current?.focus();
+      }
     };
+    window.addEventListener("keydown", atajo);
+    return () => window.removeEventListener("keydown", atajo);
+  }, []);
+
+  const novedades = useMemo(() => {
+    const P = cat?.providencias ?? [];
+    return [...P]
+      .sort((a, b) => (b.agregado ?? "").localeCompare(a.agregado ?? "") || b.fecha.localeCompare(a.fecha))
+      .slice(0, 10);
   }, [cat]);
 
-  const filtradas = useMemo(() => {
-    const q = norm(texto.trim());
-    const r = (cat?.providencias ?? []).filter(
-      (p) =>
-        (!categoria || p.categorias?.includes(categoria)) &&
-        (!sala || p.sala === sala) &&
-        (!tipo || p.tipo === tipo) &&
-        (!anio || p.fecha.startsWith(anio)) &&
-        (!q ||
-          norm([p.numerador, p.ponente, p.tema, p.fragmento, p.clase ?? "", p.cui ?? "", ...(p.terminos ?? [])].join(" ")).includes(q)),
-    );
-    return orden === "antiguas" ? [...r].reverse() : r;
-  }, [cat, texto, categoria, sala, tipo, anio, orden]);
+  const entidades = useMemo(() => {
+    const c = new Map<string, number>();
+    for (const p of cat?.providencias ?? []) for (const k of p.categorias ?? []) c.set(k, (c.get(k) ?? 0) + 1);
+    return [...c.entries()].sort((a, b) => b[1] - a[1]);
+  }, [cat]);
 
-  useEffect(() => setVisibles(POR_VISTA), [texto, categoria, sala, tipo, anio, orden]);
+  const nuevasMes = useMemo(() => (cat?.providencias ?? []).filter(esNueva).length, [cat]);
 
-  if (error) return <p className="error">No se pudo cargar el catálogo: {error}</p>;
-  if (!cat) return <p className="muted">Cargando catálogo…</p>;
+  const actualizarBot = useCallback((id: number, f: (m: Mensaje) => Mensaje) => {
+    setMensajes((prev) => prev.map((m) => (m.id === id ? f(m) : m)));
+  }, []);
 
-  return (
-    <section>
-      <p className="muted">
-        {cat.total} providencias de la Corte Suprema que mencionan EPSI, EPS indígenas, sus entidades (Dusakawi, Anas
-        Wayuu, Mallamas, Pijaos Salud, AIC, Manexka) o la salud indígena. Actualizado el{" "}
-        {new Date(cat.actualizado).toLocaleDateString("es-CO", { dateStyle: "long" })}.
-      </p>
-      <div className="filtros">
-        <input
-          type="search"
-          placeholder="Filtrar por palabra, numerador, ponente, radicado…"
-          value={texto}
-          onChange={(e) => setTexto(e.target.value)}
-        />
-        <select value={categoria} onChange={(e) => setCategoria(e.target.value)} aria-label="Categoría">
-          <option value="">Todas las categorías</option>
-          {opciones.categorias.map((c) => (
-            <option key={c}>{c}</option>
-          ))}
-        </select>
-        <select value={sala} onChange={(e) => setSala(e.target.value)} aria-label="Sala">
-          <option value="">Todas las salas</option>
-          {opciones.salas.map((c) => (
-            <option key={c}>{c}</option>
-          ))}
-        </select>
-        <select value={tipo} onChange={(e) => setTipo(e.target.value)} aria-label="Tipo">
-          <option value="">Todos los tipos</option>
-          {opciones.tipos.map((c) => (
-            <option key={c}>{c}</option>
-          ))}
-        </select>
-        <select value={anio} onChange={(e) => setAnio(e.target.value)} aria-label="Año">
-          <option value="">Todos los años</option>
-          {opciones.anios.map((c) => (
-            <option key={c}>{c}</option>
-          ))}
-        </select>
-        <select value={orden} onChange={(e) => setOrden(e.target.value as "recientes" | "antiguas")} aria-label="Orden">
-          <option value="recientes">Más recientes</option>
-          <option value="antiguas">Más antiguas</option>
-        </select>
-      </div>
-      <div className="barra">
-        <strong>{filtradas.length} resultados</strong>
-        <button className="secundario" onClick={() => descargarCsv(filtradas)} disabled={!filtradas.length}>
-          Descargar CSV
-        </button>
-      </div>
-      <div className="lista">
-        {filtradas.slice(0, visibles).map((p) => (
-          <Tarjeta key={p.id ?? p.numerador} p={p} />
-        ))}
-      </div>
-      {visibles < filtradas.length && (
-        <button className="mas" onClick={() => setVisibles((v) => v + POR_VISTA)}>
-          Ver más ({filtradas.length - visibles} restantes)
-        </button>
-      )}
-    </section>
+  const pedirVivo = useCallback(
+    async (id: number, q: string, i: Interpretacion, pagina = 1) => {
+      actualizarBot(id, (m) => ({ ...m, vivo: { ...(m.vivo ?? {}), estado: "cargando" } as BloqueVivo }));
+      try {
+        const u = new URLSearchParams({ q, pagina: String(pagina), orden: i.soloNuevas ? "recientes" : "relevancia" });
+        if (i.sala) u.set("sala", i.sala);
+        if (i.desde) u.set("desde", `${i.desde}-01-01`);
+        if (i.hasta) u.set("hasta", `${i.hasta}-12-31`);
+        const r = await fetch(`/api/buscar?${u}`);
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error ?? `Error ${r.status}`);
+        actualizarBot(id, (m) => ({
+          ...m,
+          vivo: {
+            estado: "ok",
+            total: d.total,
+            estimado: d.total_es_estimado,
+            pagina,
+            resultados: pagina > 1 ? [...(m.vivo?.resultados ?? []), ...d.resultados] : d.resultados,
+          },
+        }));
+      } catch (e) {
+        actualizarBot(id, (m) => ({
+          ...m,
+          vivo: {
+            ...(m.vivo ?? {}),
+            estado: "error",
+            error: `No se pudo consultar la Corte (${e instanceof Error ? e.message : String(e)}).`,
+          },
+        }));
+      }
+    },
+    [actualizarBot],
   );
-}
 
-interface ResultadoVivo {
-  total: number;
-  total_es_estimado: boolean;
-  resultados: Providencia[];
-}
+  function preguntar(texto: string) {
+    const t = texto.trim();
+    if (!t) return;
+    setEntrada("");
+    const i = interpretar(t);
+    const enCat = cat ? buscarEnCatalogo(cat.providencias, i) : [];
+    if (i.soloNuevas && enCat.length) enCat.sort((a, b) => (b.agregado ?? "").localeCompare(a.agregado ?? "") || b.fecha.localeCompare(a.fecha));
+    const q = consultaEnVivo(t, i);
+    const autoVivo = !i.indigena || enCat.length === 0;
 
-function BusquedaVivo() {
-  const [q, setQ] = useState("");
-  const [sala, setSala] = useState("");
-  const [orden, setOrden] = useState("relevancia");
-  const [exactas, setExactas] = useState(false);
-  const [res, setRes] = useState<ResultadoVivo | null>(null);
-  const [pagina, setPagina] = useState(1);
-  const [cargando, setCargando] = useState(false);
-  const [error, setError] = useState("");
+    let respuesta: string;
+    if (i.numerador && enCat.length) respuesta = `Esta es la providencia ${i.numerador}.`;
+    else if (enCat.length) respuesta = `Encontré ${enCat.length} ${enCat.length === 1 ? "providencia" : "providencias"} en el catálogo EPSI, de la más reciente a la más antigua.`;
+    else if (i.indigena) respuesta = "No encontré esto en el catálogo EPSI. Lo busco en toda la Corte.";
+    else respuesta = "Busco esto en toda la Corte Suprema.";
 
-  async function buscar(consulta: string, pag = 1) {
-    if (!consulta.trim()) return;
-    setCargando(true);
-    setError("");
-    try {
-      const u = new URLSearchParams({ q: consulta, sala, orden, pagina: String(pag), exactas: exactas ? "1" : "0" });
-      const r = await fetch(`/api/buscar?${u}`);
-      const d = await r.json();
-      if (!r.ok) throw new Error(d.error ?? `HTTP ${r.status}`);
-      setRes((prev) => (pag > 1 && prev ? { ...d, resultados: [...prev.resultados, ...d.resultados] } : d));
-      setPagina(pag);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setCargando(false);
-    }
+    const idYo = idRef.current++;
+    const idBot = idRef.current++;
+    setMensajes((prev) => [
+      ...prev,
+      { id: idYo, de: "yo", texto: t },
+      { id: idBot, de: "bot", texto: respuesta, interp: i, catalogo: enCat, consultaVivo: q },
+    ]);
+    if (autoVivo) pedirVivo(idBot, q, i);
+    requestAnimationFrame(() => document.getElementById(`m-${idYo}`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }
 
   return (
-    <section>
-      <p className="muted">
-        Búsqueda en vivo en todo OJEADOR (más de 21.000 providencias sobre EPS). Use los atajos o escriba su consulta.
-      </p>
-      <div className="chips atajos">
-        {PRESETS_EPS.map((s) => (
-          <button
-            key={s}
-            className="chip boton"
-            onClick={() => {
-              setQ(s);
-              buscar(s);
-            }}
-          >
-            {s}
-          </button>
-        ))}
-      </div>
-      <form
-        className="filtros"
-        onSubmit={(e) => {
-          e.preventDefault();
-          buscar(q);
-        }}
-      >
-        <input type="search" placeholder="Ej.: EPS negación de pañales adulto mayor" value={q} onChange={(e) => setQ(e.target.value)} />
-        <select value={sala} onChange={(e) => setSala(e.target.value)} aria-label="Sala">
-          <option value="">Todas las salas</option>
-          <option>CIVIL</option>
-          <option>LABORAL</option>
-          <option>PENAL</option>
-          <option>PLENA</option>
-        </select>
-        <select value={orden} onChange={(e) => setOrden(e.target.value)} aria-label="Orden">
-          <option value="relevancia">Más relevantes</option>
-          <option value="recientes">Más recientes</option>
-          <option value="antiguas">Más antiguas</option>
-        </select>
-        <label className="check">
-          <input type="checkbox" checked={exactas} onChange={(e) => setExactas(e.target.checked)} /> Solo frase exacta
-        </label>
-        <button type="submit" disabled={cargando || !q.trim()}>
-          {cargando ? "Buscando…" : "Buscar"}
-        </button>
-      </form>
-      {error && <p className="error">{error}</p>}
-      {res && (
-        <>
-          <div className="barra">
-            <strong>
-              {res.total_es_estimado ? "Más de " : ""}
-              {res.total.toLocaleString("es-CO")} resultados
-            </strong>
+    <div className="pagina">
+      <header className="barra">
+        <div className="marca">
+          <span className="marca-sello" aria-hidden="true" />
+          <div>
+            <h1>Ojeador EPSI</h1>
+            <p>Jurisprudencia de la Corte Suprema sobre EPS y EPS indígenas</p>
           </div>
-          <div className="lista">
-            {res.resultados.map((p, i) => (
-              <Tarjeta key={`${p.numerador}-${i}`} p={p} />
+        </div>
+        {cat && (
+          <p className="barra-estado">
+            {cat.total} providencias en el catálogo
+            <br />
+            Revisado el {new Date(cat.actualizado).toLocaleDateString("es-CO", { day: "numeric", month: "long" })}
+          </p>
+        )}
+      </header>
+
+      <section className="novedades" aria-labelledby="t-nov">
+        <div className="seccion-cab">
+          <h2 id="t-nov">Lo más reciente</h2>
+          <p>{nuevasMes > 0 ? `${nuevasMes} nuevas este mes` : "Se actualiza cada lunes"}</p>
+        </div>
+        {errorCat && <p className="error">No se pudo cargar el catálogo: {errorCat}</p>}
+        {!cat && !errorCat && <p className="cargando">Cargando…</p>}
+        <div className="carril">
+          {novedades.map((p) => (
+            <button key={p.id ?? p.numerador} className="nov" onClick={() => preguntar(p.numerador)}>
+              <span className="nov-num">{p.numerador}</span>
+              <span className="nov-fecha">{fechaCorta(p.fecha)}</span>
+              <span className="nov-ent">{nombreCorto(p.categorias?.[0] ?? "")}</span>
+              <span className={`sala sala-${p.sala.toLowerCase()}`}>{capital(p.sala)}</span>
+              {esNueva(p) && <span className="sello-nueva">Nueva</span>}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="entidades" aria-labelledby="t-ent">
+        <h2 id="t-ent">Por entidad o tema</h2>
+        <div className="entidades-lista">
+          {entidades.map(([c, n]) => (
+            <button key={c} className="ent" onClick={() => preguntar(`Providencias sobre ${nombreCorto(c)}`)}>
+              <span>{nombreCorto(c)}</span>
+              <span className="ent-n">{n}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <main className="hilo" aria-live="polite">
+        {mensajes.length === 0 && (
+          <div className="vacio">
+            <h2>Pregunte como le hablaría a un colega</h2>
+            <p>
+              Escriba una entidad, un tema, un año o un número de providencia. Busco primero en el catálogo EPSI y, si
+              hace falta, en toda la Corte.
+            </p>
+          </div>
+        )}
+        {mensajes.map((m) =>
+          m.de === "yo" ? (
+            <div key={m.id} id={`m-${m.id}`} className="yo">
+              {m.texto}
+            </div>
+          ) : (
+            <RespuestaBot
+              key={m.id}
+              m={m}
+              onVivo={() => m.interp && pedirVivo(m.id, m.consultaVivo ?? "", m.interp)}
+              onMasVivo={() => m.interp && pedirVivo(m.id, m.consultaVivo ?? "", m.interp, (m.vivo?.pagina ?? 1) + 1)}
+            />
+          ),
+        )}
+        <div ref={finRef} />
+      </main>
+
+      <div className="redactor">
+        {mensajes.length === 0 && (
+          <div className="sugerencias">
+            {SUGERENCIAS.map((s) => (
+              <button key={s} onClick={() => preguntar(s)}>
+                {s}
+              </button>
             ))}
           </div>
-          {res.resultados.length < res.total && (
-            <button className="mas" disabled={cargando} onClick={() => buscar(q, pagina + 1)}>
-              {cargando ? "Cargando…" : "Ver más resultados"}
-            </button>
-          )}
-        </>
-      )}
-    </section>
-  );
-}
-
-export default function Pagina() {
-  const [pestana, setPestana] = useState<"epsi" | "eps">("epsi");
-  return (
-    <div className="app">
-      <header>
-        <h1>OJEADOR · EPS y EPSI</h1>
-        <span>Jurisprudencia de la Corte Suprema de Justicia</span>
-      </header>
-      <nav className="pestanas" role="tablist">
-        <button role="tab" aria-selected={pestana === "epsi"} onClick={() => setPestana("epsi")}>
-          EPSI e indígenas
-        </button>
-        <button role="tab" aria-selected={pestana === "eps"} onClick={() => setPestana("eps")}>
-          Todas las EPS (en vivo)
-        </button>
-      </nav>
-      <main>{pestana === "epsi" ? <CatalogoEpsi /> : <BusquedaVivo />}</main>
-      <footer className="pie">
-        Datos de{" "}
-        <a href="https://ojeador.cortesuprema.gov.co/" target="_blank" rel="noopener noreferrer">
-          OJEADOR
-        </a>{" "}
-        (Corte Suprema de Justicia). Herramienta de apoyo, no oficial: verifique la providencia completa y la vigencia de
-        las normas antes de citarla.
-      </footer>
+        )}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            preguntar(entrada);
+          }}
+        >
+          <textarea
+            ref={inputRef}
+            rows={1}
+            value={entrada}
+            placeholder="Ej.: Mallamas 2024"
+            aria-label="Escriba su consulta"
+            onChange={(e) => setEntrada(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                preguntar(entrada);
+              }
+            }}
+          />
+          <button type="submit" disabled={!entrada.trim()}>
+            Buscar
+          </button>
+        </form>
+        <p className="aviso">
+          Datos de{" "}
+          <a href="https://ojeador.cortesuprema.gov.co/" target="_blank" rel="noopener noreferrer">
+            OJEADOR
+          </a>
+          , Corte Suprema de Justicia. Herramienta no oficial: verifique la providencia completa antes de citarla.
+        </p>
+      </div>
     </div>
   );
 }
