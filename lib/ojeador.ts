@@ -1,7 +1,5 @@
 // Cliente del API público de OJEADOR (Corte Suprema de Justicia de Colombia).
-// Solo lectura: búsqueda de providencias y descarga del texto completo.
-
-import { extractText, getDocumentProxy } from "unpdf";
+// Solo lectura: búsqueda de providencias. No requiere ninguna API key.
 
 export const BACKEND = "https://buscadorjurisprudenciabackend.cortesuprema.gov.co";
 
@@ -20,6 +18,7 @@ export interface FiltrosBusqueda {
   orden?: "relevancia" | "recientes" | "antiguas";
   limite?: number;
   pagina?: number;
+  soloExactas?: boolean;
 }
 
 export interface ProvidenciaResumen {
@@ -91,6 +90,7 @@ export async function buscar(f: FiltrosBusqueda): Promise<ResultadoBusqueda> {
   if (f.fechaFin) u.searchParams.set("fechaFin", f.fechaFin);
   if (f.numerador) u.searchParams.set("Numerador", f.numerador);
   if (f.cui) u.searchParams.set("cui", f.cui);
+  if (f.soloExactas) u.searchParams.set("solo_exactas", "true");
 
   const res = await fetchConTimeout(u.toString());
   if (!res.ok) throw new Error(`OJEADOR respondió HTTP ${res.status} en la búsqueda`);
@@ -118,28 +118,4 @@ export async function buscar(f: FiltrosBusqueda): Promise<ResultadoBusqueda> {
       };
     }),
   };
-}
-
-// Caché en memoria por instancia: evita descargar el mismo PDF varias veces
-// mientras el modelo lee una providencia por partes.
-const cacheTextos = new Map<string, string>();
-const MAX_CACHE = 30;
-
-export async function textoProvidencia(ubicacion: string): Promise<string> {
-  const enCache = cacheTextos.get(ubicacion);
-  if (enCache) return enCache;
-
-  const res = await fetchConTimeout(urlPdf(ubicacion));
-  if (!res.ok) throw new Error(`OJEADOR respondió HTTP ${res.status} al descargar la providencia`);
-  const buf = new Uint8Array(await res.arrayBuffer());
-  const pdf = await getDocumentProxy(buf);
-  const { text } = await extractText(pdf, { mergePages: true });
-  const limpio = text.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
-
-  if (cacheTextos.size >= MAX_CACHE) {
-    const primera = cacheTextos.keys().next().value;
-    if (primera !== undefined) cacheTextos.delete(primera);
-  }
-  cacheTextos.set(ubicacion, limpio);
-  return limpio;
 }

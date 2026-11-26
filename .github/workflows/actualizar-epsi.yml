@@ -1,0 +1,32 @@
+name: Actualizar catálogo EPSI
+
+on:
+  schedule:
+    - cron: "17 11 * * 1" # cada lunes, 6:17 a. m. hora de Colombia
+  workflow_dispatch: # permite ejecutarlo a mano desde la pestaña Actions
+
+permissions:
+  contents: write
+
+jobs:
+  actualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Descargar providencias nuevas de OJEADOR
+        run: node scripts/actualizar.mjs
+      - name: Guardar cambios
+        run: |
+          if git diff --quiet public/epsi.json; then
+            echo "Sin cambios."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/epsi.json
+          git commit -m "Actualizar catálogo EPSI ($(date -u +%Y-%m-%d))"
+          git push
